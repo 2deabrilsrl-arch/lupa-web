@@ -86,6 +86,11 @@ export async function GET(request: Request) {
           display_name: mlUser.nickname ?? mlUser.first_name ?? null,
           ml_user_id: mlUserId,
           ml_nickname: mlUser.nickname ?? null,
+          // /users/me trae el sitio de ML donde se registró la cuenta (MLA, MLM,
+          // MCO...). La columna existía desde el 17-nov pero nadie la escribía:
+          // los 60 usuarios tenían site_id en null y no sabíamos de qué país
+          // venían. Sin esto no se puede segmentar nada por país.
+          site_id: typeof mlUser.site_id === 'string' ? mlUser.site_id : null,
           last_active_at: new Date().toISOString()
         },
         { onConflict: 'ml_user_id', ignoreDuplicates: false }
