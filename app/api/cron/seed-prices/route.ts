@@ -168,7 +168,24 @@ export async function GET(request: Request) {
      * con 5 strikes el item se desactiva, así que a este ritmo bastarían un par
      * de corridas con ML lento para perder medio catálogo.
      */
-    const DEFINITIVOS = [400, 403, 404]
+    /**
+     * 403 NO va mas en esta lista, y fue un error grave tenerlo.
+     *
+     * Un 403 habla de NUESTROS permisos, no de la existencia del item. El
+     * 1-dic ML empezo a contestar 403 (PolicyAgent) a /products/{id}/items
+     * desde Vercel — 776 de 780 en una corrida, cuando el dia anterior
+     * respondia 200 — y esta lista convirtio un cambio de politica de ML en
+     * 150 items sanos desactivados en una sola corrida. Habia 2.511 items en
+     * strike 4: una corrida mas y se iban todos.
+     *
+     * La asimetria es la clave: si tratamos un 403 como definitivo y nos
+     * equivocamos, borramos catalogo sano y no hay vuelta atras automatica. Si
+     * lo tratamos como transitorio y nos equivocamos, un item muerto rota de
+     * mas unos dias. El segundo error es barato; el primero no.
+     *
+     * 404 (no existe) y 400 (ID mal formado, no va a mejorar nunca) se quedan.
+     */
+    const DEFINITIVOS = [400, 404]
 
     const esFalloDefinitivo = (diag: MlFetchDiag) => {
       // El último endpoint que llegamos a llamar es el que manda. Para un /up/
