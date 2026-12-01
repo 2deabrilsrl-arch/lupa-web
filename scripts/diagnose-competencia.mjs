@@ -62,10 +62,29 @@ console.log(`Muestra: ${catalogo.length} items de catálogo\n`)
 const stats = { conHermanas: 0, sinHermanas: 0, errores: 0, conCuotas: 0, sinInteres: 0 }
 const spreads = []
 const cuotasMax = []
+const statusCount = {}
+let mostradosError = 0
+
+// Control: si esto falla, el problema es el token y no el endpoint.
+const control = await ml(`/products/${catalogo[0].ml_item_id}`)
+console.log(`control /products/${catalogo[0].ml_item_id} -> ${control.status}`)
+if (!control.ok) console.log(`  ${control.raw.slice(0, 300)}`)
+console.log('')
 
 for (const item of catalogo) {
-  const r = await ml(`/products/${item.ml_item_id}/items?limit=20`)
-  if (!r.ok) { stats.errores++; continue }
+  // limit=10 es el que usa lib/ml-fetch.ts en produccion. Con 20 la API puede
+  // rechazar el pedido, y la primera version de este script no imprimia el
+  // status, asi que 40 errores no decian nada. No repetir ese error.
+  const r = await ml(`/products/${item.ml_item_id}/items?limit=10`)
+  statusCount[r.status] = (statusCount[r.status] ?? 0) + 1
+  if (!r.ok) {
+    stats.errores++
+    if (mostradosError < 3) {
+      mostradosError++
+      console.log(`ERROR ${r.status} en ${item.ml_item_id}: ${r.raw.slice(0, 250)}`)
+    }
+    continue
+  }
   const results = r.body?.results ?? []
   const precios = results
     .map(x => ({
@@ -96,9 +115,9 @@ for (const item of catalogo) {
 
   if (spreads.length <= 8) {
     console.log(`${item.ml_item_id} (${item.site_id}) ${String(item.title).slice(0, 48)}`)
-    console.log(`  ${precios.length} publicaciones | min ${min} · max ${max} | spread ${spread}%`)
+    console.log(`  ${precios.length} publicaciones | min ${min} - max ${max} | spread ${spread}%`)
     for (const p of precios.slice(0, 4)) {
-      console.log(`    ${p.id}  ${p.price}  ${p.cuotas ? `${p.cuotas}x${p.interes === 0 ? ' sin interés' : ''}` : 'sin cuotas'}${p.envio ? ' · envío gratis' : ''}`)
+      console.log(`    ${p.id}  ${p.price}  ${p.cuotas ? `${p.cuotas}x${p.interes === 0 ? ' sin interes' : ''}` : 'sin cuotas'}${p.envio ? ' - envio gratis' : ''}`)
     }
     console.log('')
   }
@@ -114,4 +133,5 @@ console.log(`spread máximo:                 ${Math.max(0, ...spreads)}%`)
 console.log(`spread >= 10%:                 ${spreads.filter(s => s >= 10).length} de ${spreads.length}`)
 console.log(`productos con datos de cuotas: ${stats.conCuotas}`)
 console.log(`con alguna oferta sin interés: ${stats.sinInteres}`)
-console.log(`cuotas máx. mediana:           ${mediana(cuotasMax)}x`)
+console.log(`cuotas max. mediana:           ${mediana(cuotasMax)}x`)
+console.log(`status:                        ${JSON.stringify(statusCount)}`)
