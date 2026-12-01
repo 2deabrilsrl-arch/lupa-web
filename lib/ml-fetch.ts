@@ -41,6 +41,8 @@ export interface MlFetchDiag {
   productStatus: number | null
   /** Status de /products/{id}/items; null si no se llegó a llamar. */
   listingStatus: number | null
+  /** Qué había en las publicaciones hermanas. null si no se llegó a mirar. */
+  listings: ListingsDiag | null
 }
 
 export interface MlFetchResult {
@@ -86,7 +88,12 @@ export async function fetchMlInfo(mlId: string): Promise<NormalizedMlInfo | null
 }
 
 export async function fetchMlInfoDetailed(mlId: string): Promise<MlFetchResult> {
-  const diag: MlFetchDiag = { itemStatus: null, productStatus: null, listingStatus: null }
+  const diag: MlFetchDiag = {
+    itemStatus: null,
+    productStatus: null,
+    listingStatus: null,
+    listings: null
+  }
 
   // 1. Try as a listing (item) — sólo si el ID TIENE forma de publicación.
   //
@@ -280,6 +287,36 @@ interface ProductItemListing {
   currency_id: string
   condition: string
   category_id?: string | null
+  installments?: { quantity?: number | null; rate?: number | null } | null
+  shipping?: { free_shipping?: boolean | null } | null
+}
+
+/**
+ * Lo que trae /products/{id}/items y hoy TIRAMOS: para cada producto de
+ * catálogo pedimos hasta 10 publicaciones del mismo producto, nos quedamos con
+ * la más barata y descartamos las otras nueve. Eso es exactamente el dato que
+ * haría falta para mostrar "el mismo producto más barato / en cuotas".
+ *
+ * Antes de construir nada hay que saber si vale la pena: si la mediana del
+ * spread entre la más barata y la más cara es 2%, no hay nada que mostrar.
+ * Esto no se puede medir desde una conexión casera — ML contesta 403
+ * (PolicyAgent) a /products/{id}/items desde fuera de Vercel, aunque
+ * /products/{id} sí responda 200. Así que se mide acá, en el cron, y el conteo
+ * sale por la respuesta del endpoint.
+ */
+export interface ListingsDiag {
+  /** Publicaciones que devolvió el endpoint, antes de filtrar. */
+  total: number
+  /** Las vendibles: precio > 0 y condition 'new'. */
+  sellable: number
+  /** % que la más cara está por encima de la más barata; null si hay < 2. */
+  spreadPct: number | null
+  /** Cuotas máximas ofrecidas entre todas las publicaciones. */
+  maxInstallments: number | null
+  /** Si alguna publicación ofrece cuotas sin interés (rate 0). */
+  sinInteres: boolean
+  /** Si alguna publicación tiene envío gratis. */
+  envioGratis: boolean
 }
 
 /**
@@ -310,6 +347,21 @@ async function fetchListingData(catalogId: string, diag: MlFetchDiag): Promise<{
     const sellable = results
       .filter(i => i.price && i.price > 0 && i.condition === 'new')
       .sort((a, b) => a.price - b.price)
+
+    const cuotas = results
+      .map(i => i.installments?.quantity)
+      .filter((q): q is number => typeof q === 'number' && q > 0)
+    diag.listings = {
+      total: results.length,
+      sellable: sellable.length,
+      spreadPct:
+        sellable.length >= 2
+          ? Math.round((100 * (sellable[sellable.length - 1].price - sellable[0].price)) / sellable[0].price)
+          : null,
+      maxInstallments: cuotas.length ? Math.max(...cuotas) : null,
+      sinInteres: results.some(i => i.installments?.rate === 0),
+      envioGratis: results.some(i => i.shipping?.free_shipping === true)
+    }
 
     if (sellable.length === 0) {
       return categoryId

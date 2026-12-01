@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 import { processAlertsForItem } from '@/lib/alerts'
-import { fetchMlInfoDetailed, type MlFetchDiag } from '@/lib/ml-fetch'
+import { fetchMlInfoDetailed, type MlFetchDiag, type ListingsDiag } from '@/lib/ml-fetch'
 import { computeAndStoreDealScore } from '@/lib/deal-score'
 import { resolveRootCategory } from '@/lib/ml-categories'
 
@@ -116,6 +116,44 @@ export async function GET(request: Request) {
      * de saber si eran items muertos o ML frenándonos por ritmo. La diferencia
      * importa: un 429 no es culpa del item y no tiene que sumarle un strike.
      */
+    /**
+     * Qué hay en las publicaciones hermanas que hoy descartamos. Ver
+     * ListingsDiag en lib/ml-fetch.ts: la idea es decidir con datos si vale la
+     * pena mostrar "el mismo producto más barato / en cuotas" antes de
+     * construirlo. No se puede medir desde una conexión casera (ML contesta 403
+     * a /products/{id}/items fuera de Vercel), así que se cuenta acá.
+     */
+    const comp = {
+      productosMirados: 0,
+      conUnaSola: 0,
+      conVarias: 0,
+      spreadMenor5: 0,
+      spread5a15: 0,
+      spread15a30: 0,
+      spreadMas30: 0,
+      conCuotas: 0,
+      conCuotasSinInteres: 0,
+      conEnvioGratis: 0
+    }
+    const spreadsVistos: number[] = []
+
+    const contarCompetencia = (l: ListingsDiag | null) => {
+      if (!l) return
+      comp.productosMirados++
+      if (l.sellable <= 1) comp.conUnaSola++
+      else comp.conVarias++
+      if (l.spreadPct !== null) {
+        spreadsVistos.push(l.spreadPct)
+        if (l.spreadPct < 5) comp.spreadMenor5++
+        else if (l.spreadPct < 15) comp.spread5a15++
+        else if (l.spreadPct < 30) comp.spread15a30++
+        else comp.spreadMas30++
+      }
+      if (l.maxInstallments) comp.conCuotas++
+      if (l.sinInteres) comp.conCuotasSinInteres++
+      if (l.envioGratis) comp.conEnvioGratis++
+    }
+
     const statusCount: Record<string, number> = {}
     const bump = (endpoint: string, status: number | null) => {
       if (status === null) return
@@ -172,6 +210,7 @@ export async function GET(request: Request) {
         bump('item', diag.itemStatus)
         bump('product', diag.productStatus)
         bump('listing', diag.listingStatus)
+        contarCompetencia(diag.listings)
 
         async function evaluateWithStoredPrice() {
           // Usamos el último precio guardado para evaluar alertas + Deal Score.
@@ -353,6 +392,13 @@ export async function GET(request: Request) {
         fromListing: catFromListing
       },
       statusCount,
+      competencia: {
+        ...comp,
+        spreadMediano: spreadsVistos.length
+          ? [...spreadsVistos].sort((a, b) => a - b)[Math.floor(spreadsVistos.length / 2)]
+          : null,
+        spreadMaximo: spreadsVistos.length ? Math.max(...spreadsVistos) : null
+      },
       timestamp: new Date().toISOString()
     })
 
