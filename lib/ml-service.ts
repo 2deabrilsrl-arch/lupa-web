@@ -5,13 +5,22 @@
  * a Bearer token.
  *
  * Strategy:
- *  1. Pick the most recently-refreshed token in user_ml_tokens.
- *  2. If it's about to expire, refresh it via ML's refresh_token grant.
- *  3. On 401, force-refresh once and retry.
+ *  1. Si ML_SERVICE_ML_USER_ID está seteado, usar el token de ESA cuenta.
+ *  2. Si no, caer en el token refrescado más recientemente, sea de quien sea.
+ *  3. Si está por vencer, refrescarlo con el grant de refresh_token.
+ *  4. Ante un 401, forzar un refresh y reintentar una vez.
  *
- * Risk: if Nadín's account gets banned by ML for abuse the whole app
- * stops fetching. Acceptable for v0.x; will move to per-user tokens or a
- * partner token once usage scales.
+ * El punto 1 es nuevo y es importante. Hasta el 2-dic el crawler corría con
+ * "el token que se refrescó último", que cambia cada 4 horas según quién entre
+ * a la app: el 2-dic era el de una cuenta registrada cinco días antes. O sea
+ * que el pipeline de precios de Lupa dependía del estado de la cuenta de ML de
+ * un desconocido — si esa cuenta se suspende o revoca el acceso, el cron se
+ * cae sin que nadie haya tocado nada, y encima el diagnóstico es distinto cada
+ * vez que corre.
+ *
+ * Además: los tokens de los usuarios están para leer SUS datos, no para que
+ * Lupa recorra el catálogo de ML. Fijar la cuenta propia es lo correcto y
+ * reduce el daño si alguna vez se filtra la tabla de tokens.
  */
 import { supabaseAdmin } from './supabase'
 import { refreshTokens } from './ml-auth'
@@ -44,19 +53,60 @@ function invalidateTokenCache() {
   cachedToken = null
 }
 
+/** La cuenta de ML con la que queremos que corra el crawler. */
+const SERVICE_ML_USER_ID = process.env.ML_SERVICE_ML_USER_ID ?? ''
+
+type FilaToken = { user_id: string; access_token: string; expires_at: string }
+
+/**
+ * El token de la cuenta fijada. null si no hay cuenta fijada o si esa cuenta
+ * todavía no autorizó la app (en ese caso se cae al comportamiento viejo, que
+ * es peor pero funciona: mejor degradar que quedarse sin crawler).
+ */
+async function tokenDeLaCuentaFijada(): Promise<FilaToken | null> {
+  if (!SERVICE_ML_USER_ID) return null
+
+  const { data: usuario } = await supabaseAdmin
+    .from('users')
+    .select('id')
+    .eq('ml_user_id', SERVICE_ML_USER_ID)
+    .maybeSingle<{ id: string }>()
+
+  if (!usuario) {
+    console.warn(`[ML] ML_SERVICE_ML_USER_ID=${SERVICE_ML_USER_ID} no corresponde a ningún usuario`)
+    return null
+  }
+
+  const { data } = await supabaseAdmin
+    .from('user_ml_tokens')
+    .select('user_id, access_token, expires_at')
+    .eq('user_id', usuario.id)
+    .maybeSingle<FilaToken>()
+
+  if (!data) {
+    console.warn('[ML] La cuenta de servicio no tiene token guardado; cayendo al token más fresco')
+    return null
+  }
+  return data
+}
+
 async function pickFreshestToken(): Promise<ServiceToken | null> {
   if (cachedToken && cachedToken.validUntil > Date.now()) {
     return cachedToken.token
   }
 
-  const { data, error } = await supabaseAdmin
-    .from('user_ml_tokens')
-    .select('user_id, access_token, expires_at')
-    .order('updated_at', { ascending: false })
-    .limit(1)
-    .maybeSingle<{ user_id: string; access_token: string; expires_at: string }>()
+  let data: FilaToken | null = await tokenDeLaCuentaFijada()
 
-  if (error || !data) return null
+  if (!data) {
+    const res = await supabaseAdmin
+      .from('user_ml_tokens')
+      .select('user_id, access_token, expires_at')
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle<FilaToken>()
+    if (res.error || !res.data) return null
+    data = res.data
+  }
 
   const expiresMs = new Date(data.expires_at).getTime()
   let token: ServiceToken
