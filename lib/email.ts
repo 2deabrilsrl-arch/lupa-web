@@ -281,3 +281,45 @@ export async function notifyAdminCronSinPrecios(p: {
 
   if (error) console.error('[Email] notifyAdminCronSinPrecios failed', error)
 }
+
+/**
+ * Avisa el día que ML vuelva a servir precios.
+ *
+ * El corte del 1-dic no está anunciado en ningún changelog de ML y no hay
+ * canal de soporte para una app de este tamaño (el sistema de tickets pide
+ * USD 1.500.000 de GMV mensual). Si vuelve, queremos enterarnos el mismo día
+ * en vez de descubrirlo de casualidad.
+ */
+export async function notifyAdminCronVolvio(p: {
+  dias: number
+  preciosEscritos: number
+  statusCount: Record<string, number>
+}) {
+  const adminEmail = process.env.ADMIN_EMAIL
+  if (!adminEmail) return
+
+  const text = [
+    `El cron volvió a registrar precios después de ${p.dias} días.`,
+    '',
+    `Precios escritos en esta corrida: ${p.preciosEscritos}`,
+    '',
+    'Status de los endpoints de ML:',
+    ...Object.entries(p.statusCount).map(([k, v]) => `  ${k}: ${v}`),
+    '',
+    'Conviene revisar dos cosas ahora:',
+    '  1. Correr recalcular_canonicas(): las canónicas de SEO se eligieron con',
+    '     el historial congelado y ahora hay datos nuevos para decidir mejor.',
+    '  2. Medir el bloque "competencia" de la respuesta del cron, que es el dato',
+    '     para la sección de "el mismo producto más barato".',
+    `Fecha: ${new Date().toISOString()}`
+  ].join('\n')
+
+  const { error } = await client().emails.send({
+    from: FROM_HELLO,
+    to: adminEmail,
+    subject: '✅ ML volvió: el cron está registrando precios otra vez',
+    text
+  })
+
+  if (error) console.error('[Email] notifyAdminCronVolvio failed', error)
+}

@@ -171,8 +171,25 @@ export async function GET(request: Request) {
     }
   }
 
+  /**
+   * Recalcular las canónicas de las páginas duplicadas.
+   *
+   * Va acá y no en seed-prices porque es un barrido de toda la tabla y alcanza
+   * con dos veces por día: un item recién descubierto no tiene historial, así
+   * que todavía no compite con nadie. La función es idempotente y también
+   * libera lo que dejó de ser duplicado.
+   */
+  let canonicas: unknown = null
+  const { data: canonicasData, error: canonicasErr } = await supabaseAdmin.rpc('recalcular_canonicas')
+  if (canonicasErr) {
+    console.error('[Discovery] recalcular_canonicas falló:', canonicasErr)
+  } else {
+    canonicas = Array.isArray(canonicasData) ? canonicasData[0] : canonicasData
+  }
+
   return NextResponse.json({
     message: 'Discovery completed',
+    canonicas,
     categoriesProcessed,
     candidatesSeen,
     inserted,

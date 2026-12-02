@@ -297,17 +297,37 @@ export async function generateMetadata({ params }: RouteContext): Promise<Metada
     indexable = data === true
   }
 
+  /**
+   * Páginas duplicadas: 813 de las nuestras muestran el mismo producto que otra
+   * URL, porque ML lo expone como ID de catálogo, como publicación suelta y
+   * como /up/, y nosotros creamos una ficha por cada uno. El peor caso son 13
+   * URLs con el mismo título.
+   *
+   * No redirigimos: la URL sigue respondiendo 200 porque puede tener historial
+   * propio y porque alguien puede haberla compartido. Lo que hacemos es
+   * declarar la canónica, para que Google consolide la autoridad en una sola
+   * en vez de repartirla entre trece. es_item_indexable() ya las saca del
+   * sitemap, así que el sitemap y el head dicen lo mismo.
+   */
+  let canonicalPath = productPath(mlId, item?.title)
+  const { data: canonica } = await supabaseAdmin
+    .rpc('canonica_de_item', { p_ml_item_id: mlId })
+    .maybeSingle<{ ml_item_id: string; title: string | null }>()
+  if (canonica?.ml_item_id) {
+    canonicalPath = productPath(canonica.ml_item_id, canonica.title)
+  }
+
   return {
     title,
     description: item?.title
       ? `Evolución del precio de "${item.title.slice(0, 90)}" en MercadoLibre: mínimo, máximo y promedio de los últimos 90 días. Descubrí si el descuento es real antes de comprar.`
       : 'Historial de precios para productos de MercadoLibre.',
-    alternates: { canonical: `${BASE_URL}${productPath(mlId, item?.title)}` },
+    alternates: { canonical: `${BASE_URL}${canonicalPath}` },
     robots: indexable ? { index: true, follow: true } : { index: false, follow: true },
     openGraph: {
       title,
       type: 'website',
-      url: `${BASE_URL}${productPath(mlId, item?.title)}`,
+      url: `${BASE_URL}${canonicalPath}`,
       images: item?.thumbnail_url ? [{ url: item.thumbnail_url }] : undefined
     }
   }

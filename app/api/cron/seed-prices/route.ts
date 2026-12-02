@@ -4,7 +4,7 @@ import { processAlertsForItem } from '@/lib/alerts'
 import { fetchMlInfoDetailed, type MlFetchDiag, type ListingsDiag } from '@/lib/ml-fetch'
 import { computeAndStoreDealScore } from '@/lib/deal-score'
 import { resolveRootCategory } from '@/lib/ml-categories'
-import { notifyAdminCronSinPrecios } from '@/lib/email'
+import { notifyAdminCronSinPrecios, notifyAdminCronVolvio } from '@/lib/email'
 
 // Vercel Cron: corre cada 6 horas (configurado en vercel.json)
 // Actualiza los precios de los items trackeados vía la API de ML.
@@ -116,6 +116,21 @@ export async function GET(request: Request) {
      * alcanza: contaba items tocados, no precios guardados, y por eso una
      * corrida con updated 762 y cero filas escritas se leía como sana.
      */
+    /**
+     * Cuándo fue el último precio que escribió el cron, leído ANTES de empezar.
+     * Es lo que permite reconocer una recuperación sin guardar estado aparte.
+     */
+    const { data: ultimoCron } = await supabaseAdmin
+      .from('price_history')
+      .select('captured_at')
+      .eq('source', 'cron')
+      .order('captured_at', { ascending: false })
+      .limit(1)
+      .maybeSingle<{ captured_at: string }>()
+    const ultimoPrecioDelCronAntes = ultimoCron?.captured_at
+      ? new Date(ultimoCron.captured_at).getTime()
+      : null
+
     let preciosEscritos = 0
     let preciosDedupeados = 0
     let preciosFallidos = 0
@@ -421,6 +436,31 @@ export async function GET(request: Request) {
     await Promise.all(
       Array.from({ length: Math.min(CONCURRENCY, items.length) }, () => worker())
     )
+
+    /**
+     * Centinela: avisar el día que ML vuelva a servir precios.
+     *
+     * El 1-dic ML empezó a contestar 403 a /products/{id}/items y el cambio no
+     * está anunciado en ningún changelog, así que no hay fecha de vuelta ni a
+     * quién preguntarle: el sistema de tickets es un beneficio del Developer
+     * Partner Program, que pide USD 1.500.000 de GMV mensual en Argentina.
+     *
+     * Un cambio no anunciado puede ser un rollout progresivo o un bug, así que
+     * conviene que la vuelta se detecte sola en vez de revisarla a mano. El
+     * estado no necesita tabla nueva: si el último precio del cron es viejo y
+     * esta corrida escribió, es una recuperación. Se apaga solo, porque en la
+     * corrida siguiente el último precio ya es reciente.
+     */
+    if (preciosEscritos > 0 && ultimoPrecioDelCronAntes !== null) {
+      const horasSinEscribir = (Date.now() - ultimoPrecioDelCronAntes) / 3_600_000
+      if (horasSinEscribir > 24) {
+        const dias = Math.round(horasSinEscribir / 24)
+        console.error(`[Cron] ML VOLVIÓ: primer precio en ${dias} días`)
+        await notifyAdminCronVolvio({ dias, preciosEscritos, statusCount }).catch(err =>
+          console.error('[Cron] No se pudo avisar la recuperación:', err)
+        )
+      }
+    }
 
     /**
      * Una corrida que procesó items y no escribió ni un precio es una falla,
