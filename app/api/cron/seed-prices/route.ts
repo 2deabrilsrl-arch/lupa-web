@@ -125,6 +125,8 @@ export async function GET(request: Request) {
      */
     const comp = {
       productosMirados: 0,
+      fuenteProductItems: 0,
+      fuenteSearch: 0,
       conUnaSola: 0,
       conVarias: 0,
       spreadMenor5: 0,
@@ -140,6 +142,8 @@ export async function GET(request: Request) {
     const contarCompetencia = (l: ListingsDiag | null) => {
       if (!l) return
       comp.productosMirados++
+      if (l.fuente === 'search') comp.fuenteSearch++
+      else comp.fuenteProductItems++
       if (l.sellable <= 1) comp.conUnaSola++
       else comp.conVarias++
       if (l.spreadPct !== null) {
@@ -227,6 +231,7 @@ export async function GET(request: Request) {
         bump('item', diag.itemStatus)
         bump('product', diag.productStatus)
         bump('listing', diag.listingStatus)
+        bump('search', diag.searchStatus)
         contarCompetencia(diag.listings)
 
         async function evaluateWithStoredPrice() {

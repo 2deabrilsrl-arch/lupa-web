@@ -41,6 +41,8 @@ export interface MlFetchDiag {
   productStatus: number | null
   /** Status de /products/{id}/items; null si no se llegó a llamar. */
   listingStatus: number | null
+  /** Status de /sites/{site}/search?catalog_product_id=; null si no se llamó. */
+  searchStatus: number | null
   /** Qué había en las publicaciones hermanas. null si no se llegó a mirar. */
   listings: ListingsDiag | null
 }
@@ -92,6 +94,7 @@ export async function fetchMlInfoDetailed(mlId: string): Promise<MlFetchResult> 
     itemStatus: null,
     productStatus: null,
     listingStatus: null,
+    searchStatus: null,
     listings: null
   }
 
@@ -317,6 +320,8 @@ export interface ListingsDiag {
   sinInteres: boolean
   /** Si alguna publicación tiene envío gratis. */
   envioGratis: boolean
+  /** De dónde salieron estas publicaciones. */
+  fuente: 'product_items' | 'search'
 }
 
 /**
@@ -327,6 +332,101 @@ export interface ListingsDiag {
  * Devuelve también el category_id de la publicación: el catálogo no lo trae y
  * es la única fuente de categoría que tenemos para esos productos.
  */
+/** Forma comun a las dos fuentes de publicaciones de un mismo producto. */
+interface Hermana {
+  price: number
+  original_price: number | null
+  currency_id: string | null
+  condition: string | null
+  category_id: string | null
+  seller_id: number | null
+  cuotas: number | null
+  tasa: number | null
+  envioGratis: boolean
+}
+
+function normalizarProductItems(results: ProductItemListing[]): Hermana[] {
+  return results.map(i => ({
+    price: Number(i.price),
+    original_price: i.original_price ?? null,
+    currency_id: i.currency_id ?? null,
+    condition: i.condition ?? null,
+    category_id: i.category_id ?? null,
+    seller_id: i.seller_id ?? null,
+    cuotas: i.installments?.quantity ?? null,
+    tasa: i.installments?.rate ?? null,
+    envioGratis: i.shipping?.free_shipping === true
+  }))
+}
+
+/** Lo que devuelve /sites/{site}/search. Cambia la forma del vendedor. */
+interface SearchResult {
+  id: string
+  price: number | null
+  original_price: number | null
+  currency_id: string | null
+  condition: string | null
+  category_id: string | null
+  seller?: { id?: number | null } | null
+  seller_id?: number | null
+  installments?: { quantity?: number | null; rate?: number | null } | null
+  shipping?: { free_shipping?: boolean | null } | null
+}
+
+function normalizarSearch(results: SearchResult[]): Hermana[] {
+  return results.map(i => ({
+    price: Number(i.price),
+    original_price: i.original_price ?? null,
+    currency_id: i.currency_id ?? null,
+    condition: i.condition ?? null,
+    category_id: i.category_id ?? null,
+    seller_id: i.seller?.id ?? i.seller_id ?? null,
+    cuotas: i.installments?.quantity ?? null,
+    tasa: i.installments?.rate ?? null,
+    envioGratis: i.shipping?.free_shipping === true
+  }))
+}
+
+function resumirHermanas(
+  hermanas: Hermana[],
+  vendibles: Hermana[],
+  fuente: 'product_items' | 'search'
+): ListingsDiag {
+  const cuotas = hermanas.map(h => h.cuotas).filter((q): q is number => typeof q === 'number' && q > 0)
+  return {
+    total: hermanas.length,
+    sellable: vendibles.length,
+    spreadPct:
+      vendibles.length >= 2
+        ? Math.round((100 * (vendibles[vendibles.length - 1].price - vendibles[0].price)) / vendibles[0].price)
+        : null,
+    maxInstallments: cuotas.length ? Math.max(...cuotas) : null,
+    sinInteres: hermanas.some(h => h.tasa === 0),
+    envioGratis: hermanas.some(h => h.envioGratis),
+    fuente
+  }
+}
+
+/**
+ * For catalog products with no buy_box_winner, query the listings under that
+ * catalog and return the cheapest "new" one. Anchors price tracking to a real
+ * sellable price even when ML hides buy_box from the API.
+ *
+ * Devuelve también el category_id de la publicación: el catálogo no lo trae y
+ * es la única fuente de categoría que tenemos para esos productos.
+ *
+ * Desde el 1-dic ML contesta 403 (PolicyAgent) a /products/{id}/items: 987 de
+ * 1.000 en la corrida del 2-dic, y con eso el cron dejó de actualizar
+ * absolutamente todos los precios (updated 0). El token SÍ trae el scope
+ * urn:ml:mktp:publish-sync:/read-only, así que no es que falte el permiso de
+ * lectura: ML parece exigir ahora el /read-write para ese recurso.
+ *
+ * Darle escritura a la app para poder LEER un precio significaría habilitarle
+ * crear, modificar y borrar publicaciones de cualquier cuenta que la autorice.
+ * Antes de eso probamos el buscador, que devuelve las mismas publicaciones de
+ * un producto de catálogo y encima trae cuotas y envío. Si anda con solo
+ * lectura, no hace falta ampliar ningún permiso.
+ */
 async function fetchListingData(catalogId: string, diag: MlFetchDiag): Promise<{
   price: number
   original_price: number | null
@@ -334,52 +434,66 @@ async function fetchListingData(catalogId: string, diag: MlFetchDiag): Promise<{
   seller_id: number
   category_id: string | null
 } | null> {
+  let hermanas: Hermana[] = []
+  let fuente: 'product_items' | 'search' = 'product_items'
+
   try {
     const res = await mlFetch(`/products/${catalogId}/items?limit=10`)
     diag.listingStatus = res.status
-    if (!res.ok) return null
-    const data = (await res.json()) as { results?: ProductItemListing[] }
-    const results = data.results ?? []
-    // La categoría la tomamos de cualquier publicación que la traiga, aunque
-    // sea usada o sin precio: la categoría del producto no depende de eso.
-    const categoryId = results.find(i => i.category_id)?.category_id ?? null
-
-    const sellable = results
-      .filter(i => i.price && i.price > 0 && i.condition === 'new')
-      .sort((a, b) => a.price - b.price)
-
-    const cuotas = results
-      .map(i => i.installments?.quantity)
-      .filter((q): q is number => typeof q === 'number' && q > 0)
-    diag.listings = {
-      total: results.length,
-      sellable: sellable.length,
-      spreadPct:
-        sellable.length >= 2
-          ? Math.round((100 * (sellable[sellable.length - 1].price - sellable[0].price)) / sellable[0].price)
-          : null,
-      maxInstallments: cuotas.length ? Math.max(...cuotas) : null,
-      sinInteres: results.some(i => i.installments?.rate === 0),
-      envioGratis: results.some(i => i.shipping?.free_shipping === true)
-    }
-
-    if (sellable.length === 0) {
-      return categoryId
-        ? { price: 0, original_price: null, currency: 'ARS', seller_id: 0, category_id: categoryId }
-        : null
-    }
-
-    const cheapest = sellable[0]
-    return {
-      price: cheapest.price,
-      original_price: cheapest.original_price,
-      currency: cheapest.currency_id ?? 'ARS',
-      seller_id: cheapest.seller_id,
-      category_id: categoryId
+    if (res.ok) {
+      const data = (await res.json()) as { results?: ProductItemListing[] }
+      hermanas = normalizarProductItems(data.results ?? [])
     }
   } catch {
     diag.listingStatus = 0
-    return null
+  }
+
+  // Plan B: el buscador. Sólo si el camino principal no trajo nada.
+  if (hermanas.length === 0) {
+    const site = catalogId.slice(0, 3)
+    try {
+      const res = await mlFetch(
+        `/sites/${site}/search?catalog_product_id=${encodeURIComponent(catalogId)}&limit=10`
+      )
+      diag.searchStatus = res.status
+      if (res.ok) {
+        const data = (await res.json()) as { results?: SearchResult[] }
+        const encontradas = normalizarSearch(data.results ?? [])
+        if (encontradas.length > 0) {
+          hermanas = encontradas
+          fuente = 'search'
+        }
+      }
+    } catch {
+      diag.searchStatus = 0
+    }
+  }
+
+  if (hermanas.length === 0) return null
+
+  // La categoría la tomamos de cualquier publicación que la traiga, aunque
+  // sea usada o sin precio: la categoría del producto no depende de eso.
+  const categoryId = hermanas.find(h => h.category_id)?.category_id ?? null
+
+  const sellable = hermanas
+    .filter(h => Number.isFinite(h.price) && h.price > 0 && h.condition === 'new')
+    .sort((a, b) => a.price - b.price)
+
+  diag.listings = resumirHermanas(hermanas, sellable, fuente)
+
+  if (sellable.length === 0) {
+    return categoryId
+      ? { price: 0, original_price: null, currency: 'ARS', seller_id: 0, category_id: categoryId }
+      : null
+  }
+
+  const cheapest = sellable[0]
+  return {
+    price: cheapest.price,
+    original_price: cheapest.original_price,
+    currency: cheapest.currency_id ?? 'ARS',
+    seller_id: cheapest.seller_id ?? 0,
+    category_id: categoryId
   }
 }
 
