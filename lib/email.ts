@@ -236,3 +236,48 @@ export async function notifyAdminNewSignup(p: {
   if (error) console.error('[Email] notifyAdminNewSignup failed', error)
 }
 
+
+/**
+ * Avisa cuando una corrida del cron no escribió ni un precio.
+ *
+ * El cron estuvo nueve días reportando corridas exitosas sin registrar un
+ * solo precio (0 filas con source='cron' entre el 24-nov y el 2-dic) porque
+ * nadie miraba el resultado del insert y porque "HTTP 200 + updated: N" se
+ * leía como que todo andaba. Un cron que procesa 1.000 items y no escribe
+ * nada no es una corrida exitosa, y tiene que doler el mismo día.
+ */
+export async function notifyAdminCronSinPrecios(p: {
+  total: number
+  processed: number
+  preciosEscritos: number
+  preciosFallidos: number
+  statusCount: Record<string, number>
+}) {
+  const adminEmail = process.env.ADMIN_EMAIL
+  if (!adminEmail) return
+
+  const text = [
+    'El cron de precios corrió y NO registró ningún precio.',
+    '',
+    `Items en la cola: ${p.total}`,
+    `Procesados: ${p.processed}`,
+    `Precios escritos: ${p.preciosEscritos}`,
+    `Inserts que fallaron: ${p.preciosFallidos}`,
+    '',
+    'Status de los endpoints de ML:',
+    ...Object.entries(p.statusCount).map(([k, v]) => `  ${k}: ${v}`),
+    '',
+    'Si los inserts fallaron, el problema es nuestro (base o RPC).',
+    'Si ves 403 en listing o search, ML nos está bloqueando el recurso.',
+    `Fecha: ${new Date().toISOString()}`
+  ].join('\n')
+
+  const { error } = await client().emails.send({
+    from: FROM_HELLO,
+    to: adminEmail,
+    subject: '🔴 El cron de precios no registró ningún precio',
+    text
+  })
+
+  if (error) console.error('[Email] notifyAdminCronSinPrecios failed', error)
+}

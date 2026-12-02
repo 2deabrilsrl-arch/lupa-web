@@ -4,6 +4,7 @@ import { processAlertsForItem } from '@/lib/alerts'
 import { fetchMlInfoDetailed, type MlFetchDiag, type ListingsDiag } from '@/lib/ml-fetch'
 import { computeAndStoreDealScore } from '@/lib/deal-score'
 import { resolveRootCategory } from '@/lib/ml-categories'
+import { notifyAdminCronSinPrecios } from '@/lib/email'
 
 // Vercel Cron: corre cada 6 horas (configurado en vercel.json)
 // Actualiza los precios de los items trackeados vía la API de ML.
@@ -109,6 +110,15 @@ export async function GET(request: Request) {
     let fromItem = 0
     let catFromListing = 0
     let fromUserProduct = 0
+
+    /**
+     * Lo único que de verdad dice si el cron sirvió para algo. `updated` no
+     * alcanza: contaba items tocados, no precios guardados, y por eso una
+     * corrida con updated 762 y cero filas escritas se leía como sana.
+     */
+    let preciosEscritos = 0
+    let preciosDedupeados = 0
+    let preciosFallidos = 0
 
     /**
      * Qué devuelve cada endpoint de ML, agregado. La corrida del 17-nov dio
@@ -297,8 +307,19 @@ export async function GET(request: Request) {
           .maybeSingle<{ price: number }>()
         const previousPrice = prevRow ? Number(prevRow.price) : null
 
-        // 3. Insertar el precio usando la función de deduplicación
-        await supabaseAdmin.rpc('insert_price_if_changed', {
+        /**
+         * 3. Insertar el precio usando la función de deduplicación.
+         *
+         * OJO con el resultado: antes esto era un `await` pelado sin mirar el
+         * error, y por eso el cron pasó del 24-nov al 2-dic informando
+         * corridas exitosas sin escribir UNA fila (0 registros con
+         * source='cron' en nueve días) mientras seguía contando `updated++`.
+         * Nueve días de historial perdidos por no leer un valor de retorno.
+         *
+         * La función devuelve true si insertó y false si dedupeó, así que
+         * ahora distinguimos las tres cosas: escrito, dedupeado y fallado.
+         */
+        const { data: seInserto, error: errorInsert } = await supabaseAdmin.rpc('insert_price_if_changed', {
           p_item_id: item.id,
           p_price: price,
           p_original_price: originalPrice,
@@ -307,6 +328,15 @@ export async function GET(request: Request) {
           p_price_type: originalPrice ? 'promotion' : 'standard',
           p_source: 'cron'
         })
+
+        if (errorInsert) {
+          preciosFallidos++
+          console.error('[Cron] insert_price_if_changed falló para el item', item.id, errorInsert)
+        } else if (seInserto === true) {
+          preciosEscritos++
+        } else {
+          preciosDedupeados++
+        }
 
         // Backfill de categoría: la mayoría del catálogo entró por la extensión
         // sin categoría, y sin eso no hay página de categoría ni enlazado
@@ -392,6 +422,22 @@ export async function GET(request: Request) {
       Array.from({ length: Math.min(CONCURRENCY, items.length) }, () => worker())
     )
 
+    /**
+     * Una corrida que procesó items y no escribió ni un precio es una falla,
+     * no un exito, y tiene que avisar el mismo dia. Fue exactamente lo que
+     * paso sin que nadie se enterara entre el 24-nov y el 2-dic.
+     */
+    if (processed > 0 && preciosEscritos === 0) {
+      console.error('[Cron] ALARMA: procesó', processed, 'items y no escribió ningún precio', statusCount)
+      await notifyAdminCronSinPrecios({
+        total: items.length,
+        processed,
+        preciosEscritos,
+        preciosFallidos,
+        statusCount
+      }).catch(err => console.error('[Cron] No se pudo avisar por mail:', err))
+    }
+
     return NextResponse.json({
       message: 'Cron completed',
       total: items.length,
@@ -414,6 +460,9 @@ export async function GET(request: Request) {
         fromListing: catFromListing
       },
       statusCount,
+      preciosEscritos,
+      preciosDedupeados,
+      preciosFallidos,
       competencia: {
         ...comp,
         spreadMediano: spreadsVistos.length
