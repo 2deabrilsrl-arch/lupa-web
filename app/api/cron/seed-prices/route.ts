@@ -454,7 +454,7 @@ export async function GET(request: Request) {
     if (preciosEscritos > 0 && ultimoPrecioDelCronAntes !== null) {
       const horasSinEscribir = (Date.now() - ultimoPrecioDelCronAntes) / 3_600_000
       if (horasSinEscribir > 24) {
-        const dias = Math.round(horasSinEscribir / 24)
+        const dias = Math.max(1, Math.round(horasSinEscribir / 24))
         console.error(`[Cron] ML VOLVIÓ: primer precio en ${dias} días`)
         await notifyAdminCronVolvio({ dias, preciosEscritos, statusCount }).catch(err =>
           console.error('[Cron] No se pudo avisar la recuperación:', err)
@@ -467,7 +467,25 @@ export async function GET(request: Request) {
      * no un exito, y tiene que avisar el mismo dia. Fue exactamente lo que
      * paso sin que nadie se enterara entre el 24-nov y el 2-dic.
      */
-    if (processed > 0 && preciosEscritos === 0) {
+    const horasDesdeElUltimoPrecio =
+      ultimoPrecioDelCronAntes === null
+        ? Infinity
+        : (Date.now() - ultimoPrecioDelCronAntes) / 3_600_000
+
+    /**
+     * Avisar al CAER, no en cada corrida del corte.
+     *
+     * El cron corre 4 veces por día: sin esta guarda, un corte de una semana
+     * son 28 mails idénticos. A los tres días se archivan sin leer, y el día
+     * que el mensaje cambie nadie lo va a ver. Una alarma que grita siempre no
+     * es una alarma.
+     *
+     * Entonces sólo avisa cuando el corte es nuevo: si el último precio del
+     * cron ya es viejo, el corte ya lo sabemos y no hace falta repetirlo. La
+     * vuelta la avisa notifyAdminCronVolvio, así que el ciclo completo son dos
+     * mails: uno cuando se rompe y otro cuando se arregla.
+     */
+    if (processed > 0 && preciosEscritos === 0 && horasDesdeElUltimoPrecio <= 24) {
       console.error('[Cron] ALARMA: procesó', processed, 'items y no escribió ningún precio', statusCount)
       await notifyAdminCronSinPrecios({
         total: items.length,
