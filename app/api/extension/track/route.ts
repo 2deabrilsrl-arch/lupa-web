@@ -160,5 +160,33 @@ export async function POST(request: Request) {
     return corsResponse({ error: 'Failed to save price' }, { status: 500 })
   }
 
+  /**
+   * Registrar la actividad de la extensión.
+   *
+   * Con el cron de ML caído, la extensión es la única fuente de precios, y no
+   * teníamos NINGUNA medición de cuánto se usa: extension_events estaba vacía
+   * y users.extension_installed sólo se marca cuando alguien crea una alerta
+   * desde el widget, así que decía 4 de 60 usuarios y era un piso, no un dato.
+   *
+   * Las filas de price_history no sirven para medir uso porque
+   * insert_price_if_changed dedupea: dos visitas al mismo producto con el mismo
+   * precio son una sola fila. Esto cuenta las visitas de verdad.
+   *
+   * A propósito NO guardamos quién: la extensión llama cross-origin y no manda
+   * la cookie de sesión, y tampoco guardamos IP ni nada que identifique. Queda
+   * el volumen y el producto, que es lo que hace falta para decidir, sin armar
+   * un registro de navegación de nadie.
+   */
+  await supabaseAdmin
+    .from('extension_events')
+    .insert({
+      event_type: 'track',
+      ml_item_id: payload.ml_item_id,
+      metadata: { site_id: siteId }
+    })
+    .then(({ error }) => {
+      if (error) console.error('[Track] No se pudo registrar el evento', error)
+    })
+
   return corsResponse({ ok: true, item_id: item.id })
 }
