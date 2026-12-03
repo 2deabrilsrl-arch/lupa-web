@@ -117,19 +117,23 @@ export async function GET(request: Request) {
      * corrida con updated 762 y cero filas escritas se leía como sana.
      */
     /**
-     * Cuándo fue el último precio que escribió el cron, leído ANTES de empezar.
-     * Es lo que permite reconocer una recuperación sin guardar estado aparte.
+     * Cuántos precios escribió el cron en las últimas 24 h, leído ANTES de
+     * empezar. Es el estado que distingue "venimos sanos" de "venimos rotos",
+     * sin tabla aparte.
+     *
+     * Antes esto miraba sólo la FECHA del último precio, y el 3-dic eso dio un
+     * falso "ML volvió": una corrida con 895 listing:403 escribió UN precio
+     * (un item que resolvió por /items/{id}) y el aviso salió igual. Peor
+     * todavía, ese mismo 1 dejaba callada a la alarma de rotura para siempre:
+     * un goteo de un precio por corrida nos dejaba ciegos en las dos
+     * direcciones. Contar vuelve eso imposible.
      */
-    const { data: ultimoCron } = await supabaseAdmin
+    const hace24h = new Date(Date.now() - 24 * 3_600_000).toISOString()
+    const { count: escritosUltimas24h } = await supabaseAdmin
       .from('price_history')
-      .select('captured_at')
+      .select('id', { count: 'exact', head: true })
       .eq('source', 'cron')
-      .order('captured_at', { ascending: false })
-      .limit(1)
-      .maybeSingle<{ captured_at: string }>()
-    const ultimoPrecioDelCronAntes = ultimoCron?.captured_at
-      ? new Date(ultimoCron.captured_at).getTime()
-      : null
+      .gt('captured_at', hace24h)
 
     let preciosEscritos = 0
     let preciosDedupeados = 0
@@ -451,15 +455,24 @@ export async function GET(request: Request) {
      * esta corrida escribió, es una recuperación. Se apaga solo, porque en la
      * corrida siguiente el último precio ya es reciente.
      */
-    if (preciosEscritos > 0 && ultimoPrecioDelCronAntes !== null) {
-      const horasSinEscribir = (Date.now() - ultimoPrecioDelCronAntes) / 3_600_000
-      if (horasSinEscribir > 24) {
-        const dias = Math.max(1, Math.round(horasSinEscribir / 24))
-        console.error(`[Cron] ML VOLVIÓ: primer precio en ${dias} días`)
-        await notifyAdminCronVolvio({ dias, preciosEscritos, statusCount }).catch(err =>
-          console.error('[Cron] No se pudo avisar la recuperación:', err)
-        )
-      }
+    /**
+     * Qué cuenta como "el cron está funcionando".
+     *
+     * No alcanza con que escriba algo: tiene que escribir una porción
+     * razonable de lo que procesó. Un puñado de items que resuelven por un
+     * camino lateral no es el cron andando.
+     */
+    const umbralCorrida = Math.max(10, Math.round(processed * 0.05))
+    const cronSano = preciosEscritos >= umbralCorrida
+    const veniamosRotos = (escritosUltimas24h ?? 0) < 100
+
+    if (cronSano && veniamosRotos) {
+      console.error('[Cron] ML VOLVIÓ:', preciosEscritos, 'precios escritos')
+      await notifyAdminCronVolvio({
+        preciosEscritos,
+        escritosUltimas24h: escritosUltimas24h ?? 0,
+        statusCount
+      }).catch(err => console.error('[Cron] No se pudo avisar la recuperación:', err))
     }
 
     /**
@@ -467,11 +480,6 @@ export async function GET(request: Request) {
      * no un exito, y tiene que avisar el mismo dia. Fue exactamente lo que
      * paso sin que nadie se enterara entre el 24-nov y el 2-dic.
      */
-    const horasDesdeElUltimoPrecio =
-      ultimoPrecioDelCronAntes === null
-        ? Infinity
-        : (Date.now() - ultimoPrecioDelCronAntes) / 3_600_000
-
     /**
      * Avisar al CAER, no en cada corrida del corte.
      *
@@ -480,13 +488,13 @@ export async function GET(request: Request) {
      * que el mensaje cambie nadie lo va a ver. Una alarma que grita siempre no
      * es una alarma.
      *
-     * Entonces sólo avisa cuando el corte es nuevo: si el último precio del
-     * cron ya es viejo, el corte ya lo sabemos y no hace falta repetirlo. La
-     * vuelta la avisa notifyAdminCronVolvio, así que el ciclo completo son dos
-     * mails: uno cuando se rompe y otro cuando se arregla.
+     * Entonces sólo avisa cuando el corte es nuevo: si ya veníamos escribiendo
+     * poco, el corte ya lo sabemos y no hace falta repetirlo. La vuelta la
+     * avisa notifyAdminCronVolvio, así que el ciclo completo son dos mails:
+     * uno cuando se rompe y otro cuando se arregla.
      */
-    if (processed > 0 && preciosEscritos === 0 && horasDesdeElUltimoPrecio <= 24) {
-      console.error('[Cron] ALARMA: procesó', processed, 'items y no escribió ningún precio', statusCount)
+    if (processed > 0 && !cronSano && !veniamosRotos) {
+      console.error('[Cron] ALARMA: procesó', processed, 'items y escribió', preciosEscritos, 'precios', statusCount)
       await notifyAdminCronSinPrecios({
         total: items.length,
         processed,

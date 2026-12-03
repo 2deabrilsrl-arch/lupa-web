@@ -291,17 +291,18 @@ export async function notifyAdminCronSinPrecios(p: {
  * en vez de descubrirlo de casualidad.
  */
 export async function notifyAdminCronVolvio(p: {
-  dias: number
   preciosEscritos: number
+  escritosUltimas24h: number
   statusCount: Record<string, number>
 }) {
   const adminEmail = process.env.ADMIN_EMAIL
   if (!adminEmail) return
 
   const text = [
-    `El cron volvió a registrar precios después de ${p.dias} días.`,
+    'El cron volvió a registrar precios con normalidad.',
     '',
     `Precios escritos en esta corrida: ${p.preciosEscritos}`,
+    `Precios escritos en las 24 h previas: ${p.escritosUltimas24h}`,
     '',
     'Status de los endpoints de ML:',
     ...Object.entries(p.statusCount).map(([k, v]) => `  ${k}: ${v}`),
