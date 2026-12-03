@@ -511,6 +511,24 @@ a:hover { text-decoration: underline; }
   font-size: 32px; font-weight: 700; color: var(--gray-900);
 }
 
+/* La fecha del precio va SIEMPRE, no sólo cuando está viejo: un número sin
+   fecha invita a leerlo como "ahora mismo". Ocupa la fila completa para que
+   no quede escondida al lado del precio. */
+.pp-current-fecha {
+  flex-basis: 100%;
+  font-size: 13px;
+  color: var(--gray-600);
+  line-height: 1.4;
+}
+
+/* Precio de más de 48 h: ámbar, no rojo. No es un error nuestro ni un peligro,
+   es un dato que envejeció y el usuario tiene que poder verlo de un vistazo. */
+.pp-current-viejo {
+  background: linear-gradient(180deg, #FFFBEB 0%, #fff 100%);
+  border-color: #FDE68A;
+}
+.pp-current-viejo .pp-current-fecha { color: #92400E; }
+
 .pp-chart-wrap { margin-bottom: 16px; }
 .pp-chart {
   width: 100%; height: 140px;

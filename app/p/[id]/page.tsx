@@ -555,10 +555,39 @@ export default async function ProductPage({ params }: RouteContext) {
 
             {stats ? (
               <>
-                <div className="pp-current">
-                  <span className="pp-current-label">Precio actual</span>
-                  <span className="pp-current-value">{fmtPrice(stats.latest, stats.currency)}</span>
-                </div>
+                {/*
+                  Decir "Precio actual" sobre un dato de hace diez días es
+                  mentirle al usuario, y es exactamente lo que Lupa le reprocha
+                  a las publicaciones con descuentos inflados. Desde que ML
+                  cerró el acceso al catálogo (1-dic) sólo se actualizan los
+                  productos que alguien visita con la extensión: al 3-dic eran
+                  421 frescos contra 13.790 con más de diez días.
+
+                  Así que el precio se presenta con su fecha, y cuando está
+                  viejo cambia de nombre: es el último que registramos, no el
+                  de ahora.
+                */}
+                {(() => {
+                  const horas = (Date.now() - new Date(stats.latestAt).getTime()) / 3_600_000
+                  const fresco = horas <= 48
+                  const fecha = new Date(stats.latestAt).toLocaleDateString('es-AR', {
+                    day: 'numeric',
+                    month: 'long'
+                  })
+                  return (
+                    <div className={`pp-current${fresco ? '' : ' pp-current-viejo'}`}>
+                      <span className="pp-current-label">
+                        {fresco ? 'Precio actual' : 'Último precio que registramos'}
+                      </span>
+                      <span className="pp-current-value">{fmtPrice(stats.latest, stats.currency)}</span>
+                      <span className="pp-current-fecha">
+                        {fresco
+                          ? `Verificado el ${fecha}`
+                          : `Del ${fecha}. Puede haber cambiado: confirmá en la publicación antes de decidir.`}
+                      </span>
+                    </div>
+                  )
+                })()}
 
                 <PriceChart
                   history={history.map(h => ({ price: Number(h.price), captured_at: h.captured_at }))}
