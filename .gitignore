@@ -41,3 +41,7 @@ yarn-error.log*
 .idea/
 *.swp
 *.swo
+
+# backups locales de la base (no versionar: pesan y cambian)
+backup-lupa-*/
+*.b64

@@ -1,5 +1,6 @@
 import { supabaseAdmin } from '@/lib/supabase'
 import { corsPreflight, corsResponse } from '@/lib/cors'
+import { leerInstallId, leerVersion, registrarActividad } from '@/lib/extension'
 import {
   cleanTitle,
   currencyForSite,
@@ -187,6 +188,14 @@ export async function POST(request: Request) {
     .then(({ error }) => {
       if (error) console.error('[Track] No se pudo registrar el evento', error)
     })
+
+  // Contar esta instalacion como activa (y sumar una visita). visita=true
+  // distingue el track del ping, que no reporto producto.
+  await registrarActividad(leerInstallId(request), {
+    version: leerVersion(request),
+    siteId,
+    visita: true
+  })
 
   return corsResponse({ ok: true, item_id: item.id })
 }

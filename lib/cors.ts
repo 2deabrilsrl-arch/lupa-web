@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server'
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Lupa-Version',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Lupa-Version, X-Lupa-Install',
   'Access-Control-Max-Age': '86400'
 }
 
