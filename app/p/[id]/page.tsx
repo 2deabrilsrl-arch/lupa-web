@@ -621,6 +621,31 @@ export default async function ProductPage({ params }: RouteContext) {
                     <p>{summary}</p>
                   </section>
                 )}
+
+                {/*
+                  El punto de mayor conversion: la persona acaba de ver el
+                  historial y el detector de inflados. Aca es donde el pitch de
+                  la extension pega, porque ofrece exactamente esto pero sin
+                  salir de MercadoLibre. utm_source propio para medir de donde
+                  vino la instalacion.
+                */}
+                <aside className="pp-install">
+                  <div className="pp-install-txt">
+                    <strong>Mirá esto sin salir de MercadoLibre</strong>
+                    <span>
+                      Con la extensión gratis de Chrome, el historial, el mínimo y el detector de
+                      descuentos falsos te aparecen directo en la página del producto.
+                    </span>
+                  </div>
+                  <a
+                    href={installUrl('producto_banner')}
+                    target="_blank"
+                    rel="noopener"
+                    className="pp-install-btn"
+                  >
+                    Agregar a Chrome — gratis
+                  </a>
+                </aside>
               </>
             ) : (
               <div className="pp-empty">

@@ -616,6 +616,30 @@ a:hover { text-decoration: underline; }
 }
 .pp-cta-secondary:hover { background: var(--gray-50); text-decoration: none; }
 
+/* Banner de instalacion en la ficha de producto (frente de crecimiento). */
+.pp-install {
+  margin-top: 20px;
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  background: #E8F1FE; border: 1px solid #C5DBFB;
+  border-radius: 10px; padding: 16px 18px;
+}
+.pp-install-txt { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 240px; }
+.pp-install-txt strong { font-size: 15px; color: #1A1A1A; }
+.pp-install-txt span { font-size: 13px; color: #555; line-height: 1.45; }
+.pp-install-btn {
+  flex: 0 0 auto;
+  display: inline-block; padding: 12px 18px;
+  background: var(--blue); color: #fff;
+  border-radius: 8px; font-weight: 600; font-size: 14px; white-space: nowrap;
+  text-decoration: none;
+}
+.pp-install-btn:hover { background: var(--blue-dark); color: #fff; text-decoration: none; }
+@media (prefers-color-scheme: dark) {
+  .pp-install { background: #0f2033; border-color: #1e3a5f; }
+  .pp-install-txt strong { color: #e5e7eb; }
+  .pp-install-txt span { color: #9ca3af; }
+}
+
 .pp-disclaimer {
   margin-top: 24px;
   font-size: 11px; color: var(--gray-400);
