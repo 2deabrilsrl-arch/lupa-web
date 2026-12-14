@@ -631,11 +631,23 @@ export default async function ProductPage({ params }: RouteContext) {
                 */}
                 <aside className="pp-install">
                   <div className="pp-install-txt">
-                    <strong>Mirá esto sin salir de MercadoLibre</strong>
-                    <span>
-                      Con la extensión gratis de Chrome, el historial, el mínimo y el detector de
-                      descuentos falsos te aparecen directo en la página del producto.
-                    </span>
+                    {fakeDiscount.detected ? (
+                      <>
+                        <strong>¿Y si el próximo descuento es trucho?</strong>
+                        <span>
+                          Este tenía el precio inflado. Con la extensión gratis de Chrome, Lupa te
+                          avisa de esto directo en la página de MercadoLibre, antes de que compres.
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <strong>Mirá esto sin salir de MercadoLibre</strong>
+                        <span>
+                          Con la extensión gratis de Chrome, el historial, el mínimo y el detector de
+                          descuentos falsos te aparecen directo en la página del producto.
+                        </span>
+                      </>
+                    )}
                   </div>
                   <a
                     href={installUrl('producto_banner')}
