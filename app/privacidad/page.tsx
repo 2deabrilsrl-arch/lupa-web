@@ -39,9 +39,16 @@ export default function PrivacyPage() {
         <ul>
           <li>
             <strong>Productos visitados en MercadoLibre:</strong> mientras tenés la extensión
-            instalada, registramos los identificadores públicos de los productos que visitás
-            para construir el historial de precios. No registramos tus búsquedas, ni datos de
-            tarjetas, ni información de tu cuenta de comprador.
+            instalada, registramos los datos públicos de los productos que visitás (identificador,
+            título, precio, vendedor y categoría) para construir el historial de precios. No
+            registramos tus búsquedas, ni datos de tarjetas, ni información de tu cuenta de
+            comprador.
+          </li>
+          <li>
+            <strong>Identificador anónimo de la instalación:</strong> la extensión genera un
+            identificador aleatorio que vive en tu navegador. No te identifica ni está vinculado a
+            ninguna cuenta: lo usamos solo para contar cuántas instalaciones activas hay. Junto con
+            él recibimos la versión de la extensión y el idioma del navegador.
           </li>
           <li>
             <strong>Datos técnicos:</strong> dirección IP, tipo de navegador y eventos de uso
