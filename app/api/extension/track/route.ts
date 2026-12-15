@@ -53,7 +53,14 @@ export async function POST(request: Request) {
     return corsResponse({ error: 'Invalid price' }, { status: 400 })
   }
 
-  const siteId = payload.site_id ?? payload.ml_item_id.slice(0, 3).toUpperCase()
+  // El sitio sale siempre del prefijo del ID. Si el cliente manda otro, es
+  // basura: entre el 10 y el 14/12/2026 un script cargó 5.570 productos de
+  // México con site_id 'ML', que no existe. La extensión real siempre manda el
+  // mismo prefijo que el ID.
+  const siteId = payload.ml_item_id.slice(0, 3).toUpperCase()
+  if (payload.site_id != null && String(payload.site_id).toUpperCase() !== siteId) {
+    return corsResponse({ error: 'Invalid site_id' }, { status: 400 })
+  }
   // Nunca asumir ARS: si el cliente no manda moneda, la derivamos del sitio.
   const currency = payload.currency ?? currencyForSite(siteId)
   const incomingTitle = cleanTitle(payload.title)
